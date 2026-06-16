@@ -4,12 +4,22 @@ import torch
 import torch.nn.functional as F
 
 
-def masked_bce_with_logits(logits: torch.Tensor, labels: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+def masked_bce_with_logits(
+    logits: torch.Tensor,
+    labels: torch.Tensor,
+    mask: torch.Tensor,
+    weight: Optional[torch.Tensor] = None,
+) -> torch.Tensor:
     if logits.shape != labels.shape or logits.shape != mask.shape:
         raise ValueError(f"Shape mismatch: logits={logits.shape}, labels={labels.shape}, mask={mask.shape}")
     loss = F.binary_cross_entropy_with_logits(logits, labels.float(), reduction="none")
-    denom = mask.float().sum().clamp_min(1.0)
-    return (loss * mask.float()).sum() / denom
+    mask_f = mask.float()
+    if weight is not None:
+        if weight.shape != logits.shape:
+            raise ValueError(f"Weight shape mismatch: weight={weight.shape}, logits={logits.shape}")
+        mask_f = mask_f * weight.float()
+    denom = mask_f.sum().clamp_min(1.0)
+    return (loss * mask_f).sum() / denom
 
 
 def graph_alignment_loss(
@@ -37,6 +47,31 @@ def graph_alignment_loss(
     return 0.5 * (F.cross_entropy(logits, labels) + F.cross_entropy(logits.t(), labels))
 
 
+def pairwise_ranking_loss(
+    logits: torch.Tensor,
+    labels: torch.Tensor,
+    mask: torch.Tensor,
+    margin: float = 0.0,
+    max_pairs: int = 4096,
+) -> torch.Tensor:
+    if logits.shape != labels.shape or logits.shape != mask.shape:
+        raise ValueError(f"Shape mismatch: logits={logits.shape}, labels={labels.shape}, mask={mask.shape}")
+    valid_logits = logits[mask]
+    valid_labels = labels[mask].float()
+    pos = valid_logits[valid_labels > 0.5]
+    neg = valid_logits[valid_labels <= 0.5]
+    if pos.numel() == 0 or neg.numel() == 0:
+        return logits.new_tensor(0.0)
+    max_pairs = int(max_pairs)
+    if max_pairs <= 0:
+        raise ValueError(f"rank max_pairs must be positive, got {max_pairs}")
+    pair_count = min(max_pairs, pos.numel() * neg.numel())
+    pos_idx = torch.randint(pos.numel(), (pair_count,), device=logits.device)
+    neg_idx = torch.randint(neg.numel(), (pair_count,), device=logits.device)
+    diff = pos[pos_idx] - neg[neg_idx] - float(margin)
+    return F.softplus(-diff).mean()
+
+
 def total_loss(
     outputs: Dict[str, torch.Tensor],
     labels: torch.Tensor,
@@ -44,8 +79,13 @@ def total_loss(
     syn_q_emb: Optional[torch.Tensor],
     temperature: float,
     contrastive_max_nodes: Optional[int] = None,
+    pred_weight: Optional[torch.Tensor] = None,
+    alpha_rank: float = 0.0,
+    rank_margin: float = 0.0,
+    rank_max_pairs: int = 4096,
 ) -> torch.Tensor:
-    pred = masked_bce_with_logits(outputs["logits"], labels, outputs["mask"])
+    pred = masked_bce_with_logits(outputs["logits"], labels, outputs["mask"], pred_weight)
     align_source = outputs.get("graph_emb", outputs["q_emb"])
     align = graph_alignment_loss(align_source, syn_q_emb, temperature, contrastive_max_nodes)
-    return pred + alpha * align
+    rank = pairwise_ranking_loss(outputs["logits"], labels, outputs["mask"], rank_margin, rank_max_pairs)
+    return pred + alpha * align + float(alpha_rank) * rank

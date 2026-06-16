@@ -41,8 +41,56 @@ def load_config(path: str | os.PathLike) -> Dict[str, Any]:
     if dataset_cfg:
         base = load_yaml(dataset_cfg)
         cfg = deep_update(base, {k: v for k, v in cfg.items() if k != "dataset_config"})
+    cfg = apply_open_source_defaults(cfg)
     validate_config(cfg)
     return cfg
+
+
+def apply_open_source_defaults(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    out = copy.deepcopy(cfg)
+    if "training" not in out:
+        return out
+    defaults = {
+        "enforce_paper_components": True,
+        "use_hgru_output": True,
+        "use_hgru_context": True,
+        "graph_relation_aware": True,
+        "use_history_features": True,
+        "history_feature_mode": "enhanced",
+        "precompute_history_features": True,
+        "use_aux_gru": True,
+        "use_concept_attention": True,
+        "use_rasch_residual": True,
+        "rasch_scale_init": 1.0,
+        "init_rasch_difficulty_from_stats": True,
+        "use_lightweight_skill_state": True,
+        "precompute_skill_state_features": True,
+        "use_target_history_attention": True,
+        "use_source_embedding": True,
+        "use_dynamic_skill_state": True,
+        "use_dynamic_rasch_logit": True,
+        "dynamic_rasch_scale": 2.0,
+        "dynamic_logit_mode": "residual",
+        "dynamic_use_graph_question": True,
+        "dynamic_init_difficulty_from_stats": False,
+        "use_start_token_input": True,
+        "prior_scale_init": 0.3,
+        "concept_prior_scale_init": 0.1,
+        "use_synthetic_quality_weight": True,
+        "quality_beta": 0.5,
+        "quality_min_weight": 0.25,
+        "quality_max_weight": 2.0,
+        "quality_smoothing": 1.0,
+        "random_train_crop": True,
+        "random_crop_min_len": 50,
+        "random_crop_prob": 0.5,
+        "alpha_rank": 0.01,
+        "rank_margin": 0.0,
+        "rank_max_pairs": 4096,
+        "grad_clip": 15.0,
+    }
+    out["training"] = deep_update(defaults, out["training"])
+    return out
 
 
 def validate_config(cfg: Dict[str, Any]) -> None:

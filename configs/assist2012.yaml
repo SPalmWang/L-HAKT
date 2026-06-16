@@ -1,0 +1,76 @@
+dataset:
+  name: "assist2012"
+  raw_dir: "data/assist12/middata"
+  processed_dir: "data/processed/assist2012_student_random_minq10"
+  q2c_file: "ass12_ques_skill.csv"
+  inter_file: "ASSIST_1213.inter.csv"
+  prefer_inter_file: true
+  has_text: false
+  has_image: false
+  train_ratio: 0.8
+  test_ratio: 0.0
+  split_mode: "paper_8_2"
+  filter_eval_unseen_questions: true
+  sample_students: 5000
+  drop_missing_concepts: true
+  min_train_question_count: 10
+  min_interactions_per_student: 20
+  min_seq_len: 3
+  max_seq_len: 200
+
+training:
+  seed: 42
+  batch_size: 80
+  epochs: 100
+  lr: 0.002
+  weight_decay: 0.00001
+  embed_dim: 64
+  hidden_dim: 64
+  graph_layers: 2
+  dropout: 0.4
+  curvature_init: 0.7
+  trainable_curvature: true
+  use_synthetic_train: true
+  synthetic_loss_weight: 0.2
+  alpha_contrastive: 0.01
+  contrastive_temperature: 0.2
+  contrastive_max_nodes: 4096
+  device: "cuda"
+
+llm:
+  mode: "disabled"
+
+student_agent:
+  max_sequence_length: 200
+  style:
+    style_strength: 0.72
+    transition_prob: 0.55
+    transition_dropout: 0.20
+    accuracy_calibration_strength: 0.85
+  sampler:
+    mode: "hybrid"
+    frequency_power: 0.45
+    tail_boost: 0.30
+    concept_tail_boost: 0.10
+    weak_accuracy_boost: 0.15
+    smoothing: 5.0
+    min_weight: 0.02
+    max_weight: 60.0
+  focus_concepts:
+    limit: 30
+    probability: 0.08
+    rarity_weight: 0.45
+    weakness_weight: 0.55
+  quality_control:
+    enabled: true
+    max_resample_attempts: 1
+    repair: true
+    repair_fraction: 0.15
+    rare_question_threshold: 10
+    max_rare_question_fraction: 0.45
+    min_known_transition_fraction: 0.15
+    max_repeat_question_fraction: 0.25
+    accuracy_tolerance: 0.10
+
+output:
+  dir: "outputs/assist2012"

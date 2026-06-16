@@ -74,6 +74,7 @@ def build_model_from_checkpoint(cfg: Dict, checkpoint: str | Path, device: torch
         dropout=float(tr.get("dropout", 0.0)),
         curvature_init=float(tr.get("curvature_init", 1.0)),
         trainable_curvature=bool(tr.get("trainable_curvature", True)),
+        max_seq_len=int(cfg["dataset"].get("max_seq_len", 200)),
         num_concepts=len(concept_to_idx),
         question_concept_idx=question_concept_idx,
         question_multi_concept_idx=question_multi_concept_idx,
@@ -84,7 +85,22 @@ def build_model_from_checkpoint(cfg: Dict, checkpoint: str | Path, device: torch
         use_hgru_context=bool(tr.get("use_hgru_context", True)),
         use_hgru_output=bool(tr.get("use_hgru_output", True)),
         use_history_features=bool(tr.get("use_history_features", False)),
+        history_feature_mode=str(tr.get("history_feature_mode", "basic")),
         use_aux_gru=bool(tr.get("use_aux_gru", False)),
+        use_concept_attention=bool(tr.get("use_concept_attention", False)),
+        use_rasch_residual=bool(tr.get("use_rasch_residual", False)),
+        rasch_scale_init=float(tr.get("rasch_scale_init", 1.0)),
+        init_rasch_difficulty_from_stats=bool(tr.get("init_rasch_difficulty_from_stats", True)),
+        use_lightweight_skill_state=bool(tr.get("use_lightweight_skill_state", False)),
+        use_target_history_attention=bool(tr.get("use_target_history_attention", False)),
+        use_source_embedding=bool(tr.get("use_source_embedding", False)),
+        use_dynamic_skill_state=bool(tr.get("use_dynamic_skill_state", False)),
+        use_dynamic_rasch_logit=bool(tr.get("use_dynamic_rasch_logit", False)),
+        dynamic_rasch_scale=float(tr.get("dynamic_rasch_scale", 5.0)),
+        dynamic_logit_mode=str(tr.get("dynamic_logit_mode", "residual")),
+        dynamic_use_graph_question=bool(tr.get("dynamic_use_graph_question", True)),
+        dynamic_init_difficulty_from_stats=bool(tr.get("dynamic_init_difficulty_from_stats", False)),
+        use_start_token_input=bool(tr.get("use_start_token_input", False)),
         prior_scale_init=float(tr.get("prior_scale_init", 0.0)),
         concept_prior_scale_init=float(tr.get("concept_prior_scale_init", 0.0)),
     ).to(device)
@@ -96,18 +112,24 @@ def build_model_from_checkpoint(cfg: Dict, checkpoint: str | Path, device: torch
 
 @torch.no_grad()
 def evaluate_model(model: LHAKT, loader: DataLoader, device: torch.device) -> Dict[str, float]:
+    was_training = model.training
+    model.eval()
     losses = []
     all_labels = []
     all_scores = []
-    for batch in loader:
-        batch = {k: v.to(device) for k, v in batch.items()}
-        outputs = model(batch)
-        loss = masked_bce_with_logits(outputs["logits"], batch["target_correct"], outputs["mask"])
-        probs = torch.sigmoid(outputs["logits"])
-        mask = outputs["mask"]
-        losses.append(float(loss.item()))
-        all_labels.extend(batch["target_correct"][mask].detach().cpu().numpy().tolist())
-        all_scores.extend(probs[mask].detach().cpu().numpy().tolist())
+    try:
+        for batch in loader:
+            batch = {k: v.to(device) for k, v in batch.items()}
+            outputs = model(batch)
+            loss = masked_bce_with_logits(outputs["logits"], batch["target_correct"], outputs["mask"])
+            probs = torch.sigmoid(outputs["logits"])
+            mask = outputs["mask"]
+            losses.append(float(loss.item()))
+            all_labels.extend(batch["target_correct"][mask].detach().cpu().numpy().tolist())
+            all_scores.extend(probs[mask].detach().cpu().numpy().tolist())
+    finally:
+        if was_training:
+            model.train()
     labels = np.asarray(all_labels, dtype=np.int64)
     scores = np.asarray(all_scores, dtype=np.float64)
     preds = (scores >= 0.5).astype(np.int64)
@@ -122,14 +144,35 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate L-HAKT")
     parser.add_argument("--config", required=True)
     parser.add_argument("--checkpoint", required=True)
-    parser.add_argument("--split", default="valid", choices=("train", "valid", "test"), help="Dataset split to evaluate; paper setting uses valid.")
+    parser.add_argument("--split", default="test", choices=("train", "test"), help="Dataset split to evaluate.")
     args = parser.parse_args()
     cfg = load_config(args.config)
     device = torch.device(cfg["training"].get("device", "cpu") if torch.cuda.is_available() else "cpu")
     model, qid_to_idx = build_model_from_checkpoint(cfg, args.checkpoint, device)
     processed_dir = Path(cfg["dataset"]["processed_dir"])
-    _, _, qid_to_concept_idx = question_concept_features(processed_dir, qid_to_idx)
-    dataset = LHAKTDataset(processed_dir / f"{args.split}.jsonl", qid_to_idx, int(cfg["dataset"].get("max_seq_len", 200)), qid_to_concept_idx)
+    concept_to_idx, _, qid_to_concept_idx = question_concept_features(processed_dir, qid_to_idx)
+    question_multi_concept_idx = question_multi_concept_features(processed_dir, qid_to_idx, concept_to_idx)
+    tr = cfg["training"]
+    use_existing_split_loader = str(cfg["dataset"].get("split_mode", "")).lower() in {
+        "existing_train_test",
+        "provided_train_test",
+    }
+    max_seq_len = int(cfg["dataset"].get("max_seq_len", 200))
+    dataset = LHAKTDataset(
+        processed_dir / f"{args.split}.jsonl",
+        qid_to_idx,
+        max_seq_len,
+        qid_to_concept_idx,
+        question_multi_concept_idx=question_multi_concept_idx,
+        precompute_history_features=bool(tr.get("precompute_history_features", tr.get("use_history_features", False))),
+        history_feature_mode=str(tr.get("history_feature_mode", "basic")),
+        precompute_skill_state_features=bool(
+            tr.get("precompute_skill_state_features", tr.get("use_lightweight_skill_state", False))
+        ),
+        include_first_interaction=use_existing_split_loader,
+        pad_to_len=max_seq_len - 1 if use_existing_split_loader else None,
+        pad_side="left" if use_existing_split_loader else "right",
+    )
     loader = DataLoader(dataset, batch_size=int(cfg["training"]["batch_size"]), shuffle=False, collate_fn=kt_collate)
     metrics = evaluate_model(model, loader, device)
     out_dir = Path(cfg.get("output", {}).get("dir", processed_dir / "outputs"))
