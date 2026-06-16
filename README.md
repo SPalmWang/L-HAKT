@@ -155,3 +155,25 @@ graphs/
 pytest tests
 ```
 
+## Publication
+
+This repository is the official implementation of our AAAI 2026 paper:
+
+**Towards LLM-Empowered Knowledge Tracing via LLM-Student Hierarchical Behavior Alignment in Hyperbolic Space**  
+*Proceedings of the AAAI Conference on Artificial Intelligence (AAAI 2026)*
+
+[[Paper]](https://ojs.aaai.org/index.php/AAAI/article/view/38494)  
+[[DOI]](https://doi.org/10.1609/aaai.v40i17.38494)
+
+If you find this repository useful, please cite our paper:
+
+```bibtex
+@inproceedings{fu2026towards,
+  title={Towards LLM-Empowered Knowledge Tracing via LLM-Student Hierarchical Behavior Alignment in Hyperbolic Space},
+  author={Fu, Xingcheng and Wang, Shengpeng and Gao, Yisen and Li, Xianxian and Li, Chunpei and Sun, Qingyun and Yu, Dongran},
+  booktitle={Proceedings of the AAAI Conference on Artificial Intelligence},
+  volume={40},
+  number={17},
+  pages={14747--14755},
+  year={2026}
+}
